@@ -160,6 +160,7 @@ npm run preview  # Preview the production build locally
 | `P` / `Esc` | Pause / resume match |
 | `.` (while paused) | Single-tick step (`+1` physics tick for frame-by-frame AI debugging) |
 | `1` / `2` / `3` / `4` | Switch simulation speed (`0.5x` / `1x` / `2x` / `4x`) |
+| `Shift + R` | Rematch immediately with current configuration |
 | `M` | Mute / unmute audio |
 
 </details>

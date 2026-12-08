@@ -7,7 +7,7 @@ import type { DebugRenderOptions, GameSnapshot, MatchConfig } from '../engine/ty
 import { BattleCamera } from '../render/camera';
 import { ParticleSystem } from '../render/particles';
 import { BattleRenderer } from '../render/renderer';
-import { BattleHud } from './hud';
+import { BattleHud, toggleDebugMaster } from './hud';
 import { LobbyView } from './lobby';
 import { createScoreboardModal } from './scoreboard';
 import { loadBalanceConfig, loadLobbyState } from './storage';
@@ -152,13 +152,7 @@ export class TankTeamBattleApp {
         this.sound.toggleMute();
         this.syncHudControls();
       },
-      onRematch: () => {
-        if (!this.currentConfig) return;
-        this.startBattle({
-          ...this.currentConfig,
-          matchSeed: Math.floor(Math.random() * 1_000_000_000) + 1,
-        });
-      },
+      onRematch: () => this.rematchCurrentConfig(),
       onBackToLobby: () => this.showLobby(),
       onShowScoreboard: () => this.openScoreboardModal(),
     });
@@ -174,7 +168,7 @@ export class TankTeamBattleApp {
     canvas.className = 'battle-canvas';
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
-    stageWrap.appendChild(canvas);
+    stageWrap.append(canvas, this.hud.getStageOverlay());
 
     body.append(stageWrap, this.hud.getSideBar());
     shell.append(this.hud.getTopBar(), body);
@@ -200,6 +194,7 @@ export class TankTeamBattleApp {
       this.scoreboardEl = null;
     }
     resetHumanInput();
+    this.hud?.destroy();
     this.engine = null;
     this.camera = null;
     this.hud = null;
@@ -209,6 +204,14 @@ export class TankTeamBattleApp {
 
   private syncHudControls(): void {
     this.hud?.setControlsState(this.simSpeed, this.paused, this.sound.isMuted(), this.debugOpts);
+  }
+
+  private rematchCurrentConfig(): void {
+    if (!this.currentConfig) return;
+    this.startBattle({
+      ...this.currentConfig,
+      matchSeed: Math.floor(Math.random() * 1_000_000_000) + 1,
+    });
   }
 
   private stepSingleFrame(): void {
@@ -246,13 +249,20 @@ export class TankTeamBattleApp {
           this.syncHudControls();
           e.preventDefault();
         }
-      } else if (code === 'KeyP' || code === 'Escape') {
+      } else if (code === 'Escape') {
+        if (this.hud?.isDebugPopoverOpen()) {
+          this.hud.closeDebugPopover();
+          return;
+        }
+        this.paused = !this.paused;
+        this.syncHudControls();
+      } else if (code === 'KeyP') {
         this.paused = !this.paused;
         this.syncHudControls();
       } else if (code === 'Period') {
         if (this.paused) this.stepSingleFrame();
       } else if (code === 'KeyG') {
-        this.debugOpts = { ...this.debugOpts, enabled: !this.debugOpts.enabled };
+        this.debugOpts = toggleDebugMaster(this.debugOpts);
         this.syncHudControls();
       } else if (code === 'KeyZ') {
         if (this.engine) {
@@ -279,6 +289,16 @@ export class TankTeamBattleApp {
       } else if (code === 'KeyM') {
         this.sound.toggleMute();
         this.syncHudControls();
+      } else if (
+        code === 'KeyR' &&
+        e.shiftKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.repeat
+      ) {
+        e.preventDefault();
+        this.rematchCurrentConfig();
       } else if (code === 'KeyF') {
         const human = this.engine?.getHumanTank();
         if (human && human.alive && this.camera?.getFollowTankId() !== human.id) {
@@ -326,7 +346,7 @@ export class TankTeamBattleApp {
       if (this.isDraggingPan) {
         const dx = pos.x - this.dragStartX;
         const dy = pos.y - this.dragStartY;
-        if (Math.hypot(dx, dy) > 4) this.dragMoved = true;
+        if (Math.hypot(dx, dy) > 6) this.dragMoved = true;
         this.camera.panBy(dx, dy);
         this.dragStartX = pos.x;
         this.dragStartY = pos.y;
@@ -338,7 +358,7 @@ export class TankTeamBattleApp {
       let hovered: string | null = null;
       for (const t of snap.tanks) {
         if (!t.alive) continue;
-        if (Math.hypot(t.x - world.x, t.y - world.y) <= t.radius + 12) {
+        if (Math.hypot(t.x - world.x, t.y - world.y) <= t.radius + 16) {
           hovered = t.id;
           break;
         }
@@ -388,7 +408,7 @@ export class TankTeamBattleApp {
         const snap = this.engine.getSnapshot();
         for (const t of snap.tanks) {
           if (!t.alive) continue;
-          if (Math.hypot(t.x - world.x, t.y - world.y) <= t.radius + 14) {
+          if (Math.hypot(t.x - world.x, t.y - world.y) <= t.radius + 18) {
             this.camera.followTank(t.id, 1.75);
             return;
           }

@@ -1,4 +1,161 @@
-import type { DebugRenderOptions, GameSnapshot } from '../engine/types';
+import type { DebugRenderOptions, GameSnapshot, TankDebugOverlay } from '../engine/types';
+
+export type DebugStateTone = 'default' | 'hold_ally' | 'dodge' | 'breach';
+
+export interface ResolvedDebugStateBadge {
+  text: string;
+  tone: DebugStateTone;
+}
+
+const STATE_TOKEN_ZH: Readonly<Record<string, string>> = {
+  // Core combat / movement
+  IDLE: '待命',
+  INIT: '初始化',
+  DEAD: '已阵亡',
+  VICTORY: '胜利',
+  PLAYER: '玩家操控',
+  PATROL: '巡逻',
+  TRACK: '索敌',
+  APPROACH: '接近',
+  ADVANCE: '推进',
+  CHASE: '追击',
+  HUNT: '猎杀',
+  ENGAGE: '交火',
+  PRESS: '压进',
+  PUSH: '强推',
+  FLANK: '包抄',
+  CROSSFIRE: '交叉火力',
+  STRAFE: '游走',
+  SNIPE: '狙击',
+  SPLASH: '溅射压制',
+  HOLD: '架枪',
+  SECURE: '控场',
+  KITE: '拉扯',
+  PEEK_HIDE: '闪身装填',
+  RETREAT: '撤退',
+  REGROUP: '集结',
+  FORM: '编队',
+
+  // FFA / multi-team modes
+  HOLD_FFA: '混战稳守',
+  VULTURE: '收割',
+  FFA_EVADE: '混战避让',
+  FFA_KILL: '残血收割',
+  FFA_KITE: '混战拉扯',
+  FFA_HOLD: '混战架枪',
+
+  // Zone / loot
+  ZONE: '进圈',
+  ZONE_IN: '进圈',
+  ROTATE: '转移进圈',
+  LOOT: '拾补给',
+  SUPPLY: '拾补给',
+  POWERUP: '拾补给',
+  HEAL: '吃血包',
+  SALVAGE: '急修补给',
+
+  // High-priority highlight states
+  DODGE: '躲避来弹',
+  EVADE: '躲避来弹',
+  HOLD_ALLY: '防误伤停火',
+  SIDESTEP_FF: '防误伤让线',
+  BREACH: '破墙开路',
+};
+
+const HOLD_ALLY_TOKENS = new Set(['HOLD_ALLY', 'SIDESTEP_FF']);
+const DODGE_TOKENS = new Set(['DODGE', 'EVADE', 'FFA_EVADE']);
+const BREACH_TOKENS = new Set(['BREACH']);
+
+const STATE_BADGE_STYLES: Readonly<
+  Record<DebugStateTone, { fill: string; stroke: string; text: string }>
+> = {
+  hold_ally: {
+    fill: 'rgba(180, 83, 9, 0.90)',
+    stroke: '#fbbf24',
+    text: '#fef3c7',
+  },
+  dodge: {
+    fill: 'rgba(134, 25, 143, 0.90)',
+    stroke: '#e879f9',
+    text: '#fae8ff',
+  },
+  breach: {
+    fill: 'rgba(154, 52, 18, 0.90)',
+    stroke: '#fb923c',
+    text: '#ffedd5',
+  },
+  default: {
+    fill: 'rgba(15, 23, 42, 0.84)',
+    stroke: 'rgba(148, 163, 184, 0.45)',
+    text: '#f8fafc',
+  },
+};
+
+function detectToneFromToken(token: string): DebugStateTone {
+  if (HOLD_ALLY_TOKENS.has(token)) return 'hold_ally';
+  if (DODGE_TOKENS.has(token)) return 'dodge';
+  if (BREACH_TOKENS.has(token)) return 'breach';
+  return 'default';
+}
+
+function detectToneFromChinese(text: string): DebugStateTone {
+  if (text.includes('误伤') || text.includes('队友射线') || text.includes('避开队友')) {
+    return 'hold_ally';
+  }
+  if (text.includes('躲避') || text.includes('躲弹') || text.includes('避让')) {
+    return 'dodge';
+  }
+  if (text.includes('破墙') || text.includes('清理砖墙')) {
+    return 'breach';
+  }
+  return 'default';
+}
+
+/**
+ * Normalize any algorithm's raw debug stateLabel (English token, composite
+ * `MODE:ACTION`, or Chinese phrase) into a consistent Chinese badge label
+ * and resolve its highlight tone.
+ */
+export function resolveDebugStateBadge(
+  rawLabel: string,
+  dbg?: Pick<TankDebugOverlay, 'friendlyFireBlocked'>,
+): ResolvedDebugStateBadge {
+  const trimmed = rawLabel.trim();
+  if (!trimmed) {
+    return { text: '', tone: 'default' };
+  }
+
+  const parts = trimmed.split(':').map((p) => p.trim()).filter(Boolean);
+  const translatedParts: string[] = [];
+  let tone: DebugStateTone = 'default';
+
+  for (const part of parts) {
+    const upper = part.toUpperCase();
+    const mapped = STATE_TOKEN_ZH[upper] ?? part;
+    if (translatedParts[translatedParts.length - 1] !== mapped) {
+      translatedParts.push(mapped);
+    }
+
+    const partTone =
+      detectToneFromToken(upper) !== 'default'
+        ? detectToneFromToken(upper)
+        : detectToneFromChinese(mapped);
+    if (partTone === 'hold_ally') {
+      tone = 'hold_ally';
+    } else if (partTone === 'dodge' && tone !== 'hold_ally') {
+      tone = 'dodge';
+    } else if (partTone === 'breach' && tone === 'default') {
+      tone = 'breach';
+    }
+  }
+
+  const text = translatedParts.join('·');
+  if (tone === 'default' && dbg?.friendlyFireBlocked) {
+    tone = 'hold_ally';
+  }
+
+  return { text, tone };
+}
 
 export function renderDebugOverlay(
   ctx: CanvasRenderingContext2D,
@@ -120,29 +277,26 @@ export function renderDebugOverlay(
 
     // 5. AI state badge below tank
     if (options.showStates && dbg.stateLabel) {
-      ctx.save();
-      ctx.font = 'bold 9px ui-monospace, SFMono-Regular, Menlo, monospace';
-      const label = dbg.stateLabel;
-      const w = ctx.measureText(label).width + 8;
-      const x = tank.x - w / 2;
-      const y = tank.y + tank.radius + 6;
-      ctx.fillStyle =
-        label === 'HOLD_ALLY'
-          ? 'rgba(180, 83, 9, 0.88)'
-          : label === 'DODGE'
-            ? 'rgba(134, 25, 143, 0.88)'
-            : label === 'BREACH'
-              ? 'rgba(154, 52, 18, 0.88)'
-              : 'rgba(15, 23, 42, 0.82)';
-      ctx.fillRect(x, y, w, 13);
-      ctx.strokeStyle = label === 'HOLD_ALLY' ? '#fbbf24' : 'rgba(148, 163, 184, 0.4)';
-      ctx.lineWidth = 0.8;
-      ctx.strokeRect(x, y, w, 13);
-      ctx.fillStyle = '#f8fafc';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, tank.x, y + 6.7);
-      ctx.restore();
+      const badge = resolveDebugStateBadge(dbg.stateLabel, dbg);
+      if (badge.text) {
+        const style = STATE_BADGE_STYLES[badge.tone];
+        ctx.save();
+        ctx.font = '600 9.5px "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif';
+        const w = ctx.measureText(badge.text).width + 9;
+        const h = 14;
+        const x = tank.x - w / 2;
+        const y = tank.y + tank.radius + 6;
+        ctx.fillStyle = style.fill;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = style.stroke;
+        ctx.lineWidth = badge.tone === 'default' ? 0.8 : 1;
+        ctx.strokeRect(x, y, w, h);
+        ctx.fillStyle = style.text;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badge.text, tank.x, y + h / 2 + 0.4);
+        ctx.restore();
+      }
     }
   }
 
