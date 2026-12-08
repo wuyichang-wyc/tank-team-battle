@@ -11,10 +11,15 @@
 ![Simulation](https://img.shields.io/badge/Engine-60Hz_Deterministic-f59e0b)
 ![AI Roster](https://img.shields.io/badge/Built--in_AI-7_Bots_+_Human-e11d48)
 
-<!-- 建议后续用 GitHub Issue 上传压制后的 MP4 演示视频，并将生成的链接贴在这里 -->
-<!-- https://github.com/user-attachments/assets/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx -->
+<p>
+  <a href="https://wuyichang-wyc.github.io/tank-team-battle/">
+    <img src="https://img.shields.io/badge/🎮_在线试玩_·_围观_AI_混战-立即进入竞技场-2563eb?style=for-the-badge" alt="在线试玩 / 围观 AI 混战" />
+  </a>
+</p>
 
 </div>
+
+https://github.com/user-attachments/assets/26be515d-d67e-4a26-b4c0-b00927db4c52
 
 ---
 
@@ -193,6 +198,7 @@ npm run preview  # 本地预览生产构建产物
 
 ```text
 tank-team-battle/
+├── .github/workflows/deploy.yml     # GitHub Pages 自动构建与部署工作流
 ├── assets/
 │   └── images/                      # README 首页展示用界面与实战截图
 ├── src/
@@ -216,7 +222,6 @@ tank-team-battle/
 │   ├── ui/                          # 赛前大厅、数值平衡弹窗、本地持久化、战中 HUD 与赛后战报
 │   └── audio/                       # Web Audio 合成音效
 ├── tests/                           # 引擎物理、地图连通性及各算法自动化评测测试
-├── design-doc.md                    # 架构与系统设计文档
 ├── README.md                        # 项目说明（英文版）
 └── README.zh-CN.md                  # 项目说明（中文版）
 ```

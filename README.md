@@ -11,10 +11,15 @@ English | [简体中文](./README.zh-CN.md)
 ![Simulation](https://img.shields.io/badge/Engine-60Hz_Deterministic-f59e0b)
 ![AI Roster](https://img.shields.io/badge/Built--in_AI-7_Bots_+_Human-e11d48)
 
-<!-- Upload a compressed MP4 demo via a GitHub Issue draft and paste the URL here -->
-<!-- https://github.com/user-attachments/assets/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx -->
+<p>
+  <a href="https://wuyichang-wyc.github.io/tank-team-battle/">
+    <img src="https://img.shields.io/badge/🎮_Live_Demo-Play_or_Spectate_AI_Battle-2563eb?style=for-the-badge" alt="Live Demo - Play or Spectate AI Battle" />
+  </a>
+</p>
 
 </div>
+
+https://github.com/user-attachments/assets/26be515d-d67e-4a26-b4c0-b00927db4c52
 
 ---
 
@@ -193,6 +198,7 @@ Requirements:
 
 ```text
 tank-team-battle/
+├── .github/workflows/deploy.yml       # Automated GitHub Pages build & deploy workflow
 ├── assets/
 │   └── images/                        # README showcase screenshots
 ├── src/
@@ -216,7 +222,6 @@ tank-team-battle/
 │   ├── ui/                            # Pre-match lobby, balance config modal, storage, in-game HUD, and scoreboard
 │   └── audio/                         # Web Audio synthesized sound effects
 ├── tests/                             # Automated Vitest suites for engine physics, map connectivity, and algorithms
-├── design-doc.md                      # System architecture & design document
 ├── README.md                          # Project documentation (English)
 └── README.zh-CN.md                    # Project documentation (Chinese)
 ```
