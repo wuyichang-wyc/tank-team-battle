@@ -20,6 +20,32 @@ import type {
 
 const BALANCE_STORAGE_KEY = 'ttb_balance_v1';
 const LOBBY_STORAGE_KEY = 'ttb_lobby_v1';
+const SD_DEFAULT_90_MIGRATION_KEY = 'ttb_sd_default_90_v1';
+
+function migrateSuddenDeathDefault90(): void {
+  try {
+    if (localStorage.getItem(SD_DEFAULT_90_MIGRATION_KEY)) return;
+    const rawLobby = localStorage.getItem(LOBBY_STORAGE_KEY);
+    if (rawLobby) {
+      const parsed = JSON.parse(rawLobby) as Partial<SavedLobbyState>;
+      if (parsed.rules && parsed.rules.suddenDeathStartTime === 120) {
+        parsed.rules.suddenDeathStartTime = DEFAULT_BALANCE_CONFIG.suddenDeath.startTime;
+        localStorage.setItem(LOBBY_STORAGE_KEY, JSON.stringify(parsed));
+      }
+    }
+    const rawBalance = localStorage.getItem(BALANCE_STORAGE_KEY);
+    if (rawBalance) {
+      const parsed = JSON.parse(rawBalance) as Partial<BalanceConfig>;
+      if (parsed.suddenDeath && parsed.suddenDeath.startTime === 120) {
+        parsed.suddenDeath.startTime = DEFAULT_BALANCE_CONFIG.suddenDeath.startTime;
+        localStorage.setItem(BALANCE_STORAGE_KEY, JSON.stringify(parsed));
+      }
+    }
+    localStorage.setItem(SD_DEFAULT_90_MIGRATION_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface SavedLobbyState {
   mapId: MapPresetId;
@@ -30,6 +56,7 @@ export interface SavedLobbyState {
 }
 
 export function loadBalanceConfig(): BalanceConfig {
+  migrateSuddenDeathDefault90();
   try {
     const raw = localStorage.getItem(BALANCE_STORAGE_KEY);
     if (!raw) return cloneBalanceConfig(DEFAULT_BALANCE_CONFIG);
@@ -58,24 +85,32 @@ export function nextSlotId(): string {
 
 export type PresetMatchId =
   | 'all_ai_full'
-  | 'all_roster_full'
   | 'all_ai_quick'
+  | 'solo_royale'
+  | 'mirror_class'
   | 'random_duel_5v5'
   | 'random_tri_4'
-  | 'allstar_mix'
+  | 'allstar_mystery'
   | 'human_coop';
 
 export interface PresetDefinition {
   id: PresetMatchId;
+  icon: string;
+  title: string;
+  badge: string;
+  subtitle: string;
   label: string;
   description: string;
 }
+
+const SPECIALIST_CLASSES: ReadonlyArray<TankClassId> = ['sniper', 'demolisher', 'scout', 'heavy'];
 
 const ALGO_PALETTE_INDEX: Record<string, number> = {
   carbon: 3, // 琥珀金
   neon: 0, // 苍穹蓝
   ds: 4, // 极光紫
   astra: 2, // 翡翠绿
+  'astra-6.3': 2, // 翡翠绿
   sol: 5, // 炽橙
   'basic-bot': 1, // 绯红
 };
@@ -172,7 +207,7 @@ function pickRandomDistinct(
   if (n <= 0) return [];
 
   let best: string[] = [];
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < 16; attempt++) {
     const copy = [...pool];
     for (let i = copy.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -182,7 +217,19 @@ function pickRandomDistinct(
     best = candidate;
     const sig = [...candidate].sort().join('|');
     if (!avoidSignature || sig !== avoidSignature) {
-      break;
+      return best;
+    }
+  }
+
+  // Fallback: guarantee a different subset whenever pool has more items than n
+  if (avoidSignature && pool.length > n) {
+    const chosenSet = new Set(best);
+    const remaining = pool.filter((id) => !chosenSet.has(id));
+    if (remaining.length > 0 && best.length > 0) {
+      const replaceIdx = Math.floor(Math.random() * best.length);
+      const replacement = remaining[Math.floor(Math.random() * remaining.length)];
+      best = [...best];
+      best[replaceIdx] = replacement;
     }
   }
   return best;
@@ -197,55 +244,171 @@ function signatureOfTeams(teams?: ReadonlyArray<TeamConfig>): string | undefined
 
 export function getPresetDefinitions(): PresetDefinition[] {
   const flagship = getFlagshipAiIds();
-  const allAi = getAiAlgorithms().map((a) => a.meta.id);
   const flagshipTeams = Math.min(MAX_TEAMS, flagship.length);
   const flagshipSlots = Math.min(
     TANK_CLASS_ORDER.length,
     Math.floor(MAX_TOTAL_TANKS / Math.max(1, flagshipTeams)),
   );
-  const allTeams = Math.min(MAX_TEAMS, allAi.length);
-  const allSlots = Math.min(
-    TANK_CLASS_ORDER.length,
-    Math.floor(MAX_TOTAL_TANKS / Math.max(1, allTeams)),
+  const mirrorSlots = Math.max(
+    1,
+    Math.min(4, Math.floor(MAX_TOTAL_TANKS / Math.max(1, flagshipTeams))),
   );
+  const flagshipOverflow = flagship.length > MAX_TEAMS;
 
   return [
     {
       id: 'all_ai_full',
-      label: `🔥 全AI大乱斗 (${flagshipTeams}×${flagshipSlots})`,
-      description: `当前全部 ${flagshipTeams} 个主力算法各自满编参战`,
-    },
-    {
-      id: 'all_roster_full',
-      label: `🏟️ 全员满编含Bot (${allTeams}×${allSlots})`,
-      description: `包含普通 Bot 在内的全部 ${allTeams} 个算法同场满编竞技`,
+      icon: '🔥',
+      title: flagshipOverflow ? '随机AI大乱斗' : '全AI大乱斗',
+      badge: `${flagshipTeams}×${flagshipSlots}`,
+      subtitle: flagshipOverflow
+        ? `${flagship.length}选${flagshipTeams}满编 · 点击换阵`
+        : `全部 ${flagshipTeams} 款主力满编混战`,
+      label: flagshipOverflow
+        ? `🔥 随机AI大乱斗 (${flagshipTeams}×${flagshipSlots})`
+        : `🔥 全AI大乱斗 (${flagshipTeams}×${flagshipSlots})`,
+      description: flagshipOverflow
+        ? `从全部 ${flagship.length} 个主力算法中随机抽取 ${flagshipTeams} 支满编参战（每次点击换阵）`
+        : `当前全部 ${flagshipTeams} 个主力算法各自满编参战`,
     },
     {
       id: 'all_ai_quick',
-      label: `⚡ 全AI快战 (${flagshipTeams}×3)`,
-      description: `${flagshipTeams} 个主力算法各派 3 辆精锐快节奏混战`,
+      icon: '⚡',
+      title: flagshipOverflow ? '随机AI快战' : '全AI快战',
+      badge: `${flagshipTeams}×3`,
+      subtitle: '突击/狙击/爆破 · 快节奏',
+      label: flagshipOverflow
+        ? `⚡ 随机AI快战 (${flagshipTeams}×3)`
+        : `⚡ 全AI快战 (${flagshipTeams}×3)`,
+      description: flagshipOverflow
+        ? `从全部 ${flagship.length} 个主力算法中随机抽取 ${flagshipTeams} 支，各派 3 辆精锐快节奏混战（每次点击换阵）`
+        : `${flagshipTeams} 个主力算法各派 3 辆精锐快节奏混战`,
+    },
+    {
+      id: 'solo_royale',
+      icon: '🏆',
+      title: '孤胆大逃杀',
+      badge: `${flagshipTeams}×1`,
+      subtitle: '零队友单挑吃鸡 · 拼微操',
+      label: `🏆 孤胆大逃杀 (${flagshipTeams}×1)`,
+      description: `${flagshipTeams} 位主力 AI 各派 1 辆突击坦单挑吃鸡，零队友纯拼微操与残局博弈`,
+    },
+    {
+      id: 'mirror_class',
+      icon: '🎯',
+      title: '特种镜像战',
+      badge: `${flagshipTeams}×${mirrorSlots}`,
+      subtitle: '全员同特种兵 · 点击换兵种',
+      label: `🎯 特种镜像战 (${flagshipTeams}×${mirrorSlots})`,
+      description: '随机抽取 1 种特种兵（狙击/爆破/游击/重装），全场同兵种镜像对决纯拼算法',
     },
     {
       id: 'random_duel_5v5',
+      icon: '🎲',
+      title: '随机双强',
+      badge: '5v5',
+      subtitle: '随机 2 款主力 · 公平单挑',
       label: '🎲 随机双强 (5v5)',
       description: '随机抽取 2 个不同主力算法展开全兵种 5v5 公平对决',
     },
     {
       id: 'random_tri_4',
+      icon: '⚔️',
+      title: '随机三强',
+      badge: '3×4',
+      subtitle: '随机 3 款主力 · 三足鼎立',
       label: '⚔️ 随机三强 (3×4)',
       description: '随机抽取 3 个主力算法展开三方混战',
     },
     {
-      id: 'allstar_mix',
-      label: '🔀 全明星混编 (5v5)',
-      description: '两支联队均混编全部主力算法，检验跨算法队友协同',
+      id: 'allstar_mystery',
+      icon: '🎰',
+      title: '全明星盲盒',
+      badge: '5v5',
+      subtitle: '跨AI混编 · 随机盲盒兵种',
+      label: '🎰 全明星盲盒 (5v5)',
+      description: '两支联队跨算法混编主力 AI，且全员采用随机盲盒兵种，开局才揭晓阵容',
     },
     {
       id: 'human_coop',
+      icon: '🎮',
+      title: '玩家 + AI 联战',
+      badge: '5v5',
+      subtitle: '亲自下场 · 率领AI迎战',
       label: '🎮 玩家 + AI 联战',
       description: '单人玩家率领主力 AI 队友迎战强敌联军',
     },
   ];
+}
+
+export function detectActivePreset(teams: ReadonlyArray<TeamConfig>): PresetMatchId | null {
+  if (teams.length < 2) return null;
+  const flagshipCount = Math.min(MAX_TEAMS, getFlagshipAiIds().length);
+
+  if (
+    teams.length === 2 &&
+    teams[0].slots.length === 5 &&
+    teams[1].slots.length === 5 &&
+    teams[0].slots.some((s) => s.algorithmId === 'human')
+  ) {
+    return 'human_coop';
+  }
+
+  if (
+    teams.length === 2 &&
+    teams[0].slots.length === 5 &&
+    teams[1].slots.length === 5 &&
+    teams.every((t) => t.slots.every((s) => s.tankClass === 'random'))
+  ) {
+    return 'allstar_mystery';
+  }
+
+  const allMono = teams.every(
+    (t) =>
+      t.slots.length > 0 &&
+      t.slots.every((s) => s.algorithmId === t.slots[0].algorithmId && s.algorithmId !== 'human'),
+  );
+  if (!allMono) return null;
+
+  if (teams.length === 2 && teams.every((t) => t.slots.length === 5)) {
+    return 'random_duel_5v5';
+  }
+  if (teams.length === 3 && teams.every((t) => t.slots.length === 4)) {
+    return 'random_tri_4';
+  }
+
+  if (teams.length === flagshipCount) {
+    if (teams.every((t) => t.slots.length === 1)) {
+      return 'solo_royale';
+    }
+    if (teams.every((t) => t.slots.length === 3)) {
+      return 'all_ai_quick';
+    }
+    const firstClass = teams[0].slots[0]?.tankClass;
+    if (
+      firstClass &&
+      firstClass !== 'random' &&
+      SPECIALIST_CLASSES.includes(firstClass) &&
+      teams.every((t) => t.slots.length === 4 && t.slots.every((s) => s.tankClass === firstClass))
+    ) {
+      return 'mirror_class';
+    }
+    const expectedFullSlots = Math.min(
+      TANK_CLASS_ORDER.length,
+      Math.floor(MAX_TOTAL_TANKS / Math.max(1, flagshipCount)),
+    );
+    if (
+      teams.every(
+        (t) =>
+          t.slots.length === expectedFullSlots &&
+          t.slots.every((s, idx) => s.tankClass === TANK_CLASS_ORDER[idx]),
+      )
+    ) {
+      return 'all_ai_full';
+    }
+  }
+
+  return null;
 }
 
 export function createPresetTeams(
@@ -259,17 +422,13 @@ export function createPresetTeams(
 
   switch (preset) {
     case 'all_ai_full': {
-      const algos = flagship.slice(0, MAX_TEAMS);
-      const perTeam = Math.max(
-        1,
-        Math.min(TANK_CLASS_ORDER.length, Math.floor(MAX_TOTAL_TANKS / Math.max(1, algos.length))),
-      );
-      const classes = TANK_CLASS_ORDER.slice(0, perTeam);
-      return algos.map((algoId, idx) => makeMonoAlgoTeam(idx, algoId, classes, usedColors));
-    }
-
-    case 'all_roster_full': {
-      const algos = allAi.slice(0, MAX_TEAMS);
+      const targetCount = Math.min(MAX_TEAMS, flagship.length);
+      const avoid =
+        currentTeams?.length === targetCount ? signatureOfTeams(currentTeams) : undefined;
+      const algos =
+        flagship.length > MAX_TEAMS
+          ? pickRandomDistinct(flagship, targetCount, avoid)
+          : [...flagship];
       const perTeam = Math.max(
         1,
         Math.min(TANK_CLASS_ORDER.length, Math.floor(MAX_TOTAL_TANKS / Math.max(1, algos.length))),
@@ -279,9 +438,59 @@ export function createPresetTeams(
     }
 
     case 'all_ai_quick': {
-      const algos = flagship.slice(0, MAX_TEAMS);
+      const targetCount = Math.min(MAX_TEAMS, flagship.length);
+      const avoid =
+        currentTeams?.length === targetCount ? signatureOfTeams(currentTeams) : undefined;
+      const algos =
+        flagship.length > MAX_TEAMS
+          ? pickRandomDistinct(flagship, targetCount, avoid)
+          : [...flagship];
       const quickClasses: ReadonlyArray<TankClassId> = ['assault', 'sniper', 'demolisher'];
       return algos.map((algoId, idx) => makeMonoAlgoTeam(idx, algoId, quickClasses, usedColors));
+    }
+
+    case 'solo_royale': {
+      const targetCount = Math.min(MAX_TEAMS, flagship.length);
+      const avoid =
+        currentTeams?.length === targetCount ? signatureOfTeams(currentTeams) : undefined;
+      const algos =
+        flagship.length > MAX_TEAMS
+          ? pickRandomDistinct(flagship, targetCount, avoid)
+          : [...flagship];
+      return algos.map((algoId, idx) => makeMonoAlgoTeam(idx, algoId, ['assault'], usedColors));
+    }
+
+    case 'mirror_class': {
+      const targetCount = Math.min(MAX_TEAMS, flagship.length);
+      const avoid =
+        currentTeams?.length === targetCount ? signatureOfTeams(currentTeams) : undefined;
+      const algos =
+        flagship.length > MAX_TEAMS
+          ? pickRandomDistinct(flagship, targetCount, avoid)
+          : [...flagship];
+      const firstClass = currentTeams?.[0]?.slots[0]?.tankClass;
+      const isUniformSpecialist =
+        Boolean(firstClass) &&
+        firstClass !== 'random' &&
+        SPECIALIST_CLASSES.includes(firstClass as TankClassId) &&
+        Boolean(
+          currentTeams?.every(
+            (t) => t.slots.length > 0 && t.slots.every((s) => s.tankClass === firstClass),
+          ),
+        );
+      const candidates = isUniformSpecialist
+        ? SPECIALIST_CLASSES.filter((c) => c !== firstClass)
+        : SPECIALIST_CLASSES;
+      const chosenClass = candidates[Math.floor(Math.random() * candidates.length)];
+      const perTeam = Math.max(
+        1,
+        Math.min(4, Math.floor(MAX_TOTAL_TANKS / Math.max(1, algos.length))),
+      );
+      const mirrorClasses: ReadonlyArray<TankClassId> = Array.from(
+        { length: perTeam },
+        () => chosenClass,
+      );
+      return algos.map((algoId, idx) => makeMonoAlgoTeam(idx, algoId, mirrorClasses, usedColors));
     }
 
     case 'random_duel_5v5': {
@@ -300,21 +509,22 @@ export function createPresetTeams(
       return chosen.map((algoId, idx) => makeMonoAlgoTeam(idx, algoId, triClasses, usedColors));
     }
 
-    case 'allstar_mix': {
-      const roster = TANK_CLASS_ORDER.map((tankClass, idx) => ({
-        tankClass,
-        algorithmId: flagship[idx % flagship.length],
-      }));
+    case 'allstar_mystery': {
+      const pool =
+        flagship.length > TANK_CLASS_ORDER.length
+          ? pickRandomDistinct(flagship, flagship.length)
+          : flagship;
+      const offset = pool.length > TANK_CLASS_ORDER.length ? pool.length - TANK_CLASS_ORDER.length : 1;
       return [
         {
           id: 'team_1',
           name: '蓝星全明星',
           color: p[0].primary,
           accentColor: p[0].secondary,
-          slots: roster.map((r) => ({
+          slots: TANK_CLASS_ORDER.map((_, idx) => ({
             id: nextSlotId(),
-            tankClass: r.tankClass,
-            algorithmId: r.algorithmId,
+            tankClass: 'random' as const,
+            algorithmId: pool[idx % pool.length],
           })),
         },
         {
@@ -322,18 +532,18 @@ export function createPresetTeams(
           name: '赤焰全明星',
           color: p[1].primary,
           accentColor: p[1].secondary,
-          slots: roster.map((r, idx) => ({
+          slots: TANK_CLASS_ORDER.map((_, idx) => ({
             id: nextSlotId(),
-            tankClass: r.tankClass,
-            algorithmId: flagship[(idx + 1) % flagship.length],
+            tankClass: 'random' as const,
+            algorithmId: pool[(idx + offset) % pool.length],
           })),
         },
       ];
     }
 
     case 'human_coop': {
-      const allies = flagship.slice(0, 4);
-      const enemies = flagship.slice(0, 5);
+      const allies = pickRandomDistinct(flagship, Math.min(4, flagship.length));
+      const enemies = pickRandomDistinct(flagship, Math.min(5, flagship.length));
       return [
         {
           id: 'team_1',
@@ -391,6 +601,7 @@ export function createDefaultLobbyState(): SavedLobbyState {
 }
 
 export function loadLobbyState(): SavedLobbyState {
+  migrateSuddenDeathDefault90();
   try {
     const raw = localStorage.getItem(LOBBY_STORAGE_KEY);
     if (!raw) return createDefaultLobbyState();

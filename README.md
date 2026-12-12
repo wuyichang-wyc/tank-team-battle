@@ -9,7 +9,7 @@ English | [简体中文](./README.zh-CN.md)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)
 ![Zero Runtime Deps](https://img.shields.io/badge/Runtime_Deps-0-22c55e)
 ![Simulation](https://img.shields.io/badge/Engine-60Hz_Deterministic-f59e0b)
-![AI Roster](https://img.shields.io/badge/Built--in_AI-7_Bots_+_Human-e11d48)
+![AI Roster](https://img.shields.io/badge/Built--in_AI-8_Bots_+_Human-e11d48)
 
 <p>
   <a href="https://wuyichang-wyc.github.io/tank-team-battle/">
@@ -51,7 +51,7 @@ https://github.com/user-attachments/assets/26be515d-d67e-4a26-b4c0-b00927db4c52
 
 ## ⚔️ Built-In AI Roster & Tactical Styles
 
-Ships with **6 distinct tactical AI bots**, **1 baseline reference bot**, and **1 human controller**. Mix classes freely in the lobby or launch an all-model 6-team battle royale right out of the box:
+Ships with **7 distinct tactical AI bots**, **1 baseline reference bot**, and **1 human controller**. Mix classes freely in the lobby or launch a randomized 6-team battle royale (rotating across all flagship bots) right out of the box:
 
 | Algorithm ID | Name | Tactical Doctrine & Highlights | Code Size |
 | :--- | :--- | :--- | :---: |
@@ -61,6 +61,7 @@ Ships with **6 distinct tactical AI bots**, **1 baseline reference bot**, and **
 | `astra` | **Astra Tank** | Role-aware team advance by tank class, multi-factor combat positioning scorer, continuous enemy movement tracking for firing lanes and reactive dodging | ~1.2k LOC |
 | `ds` | **DS Tank** | CPA ballistic threat-field dodging, long-range kiting & full-speed orbital strafing, flanking ring positioning, weighted A* wall breaching & unstuck recovery, team focus/loot blackboard | ~1.0k LOC |
 | `sol` | **Sol Tank** | Closes in during enemy reload and turret-slew windows, terrain-aware target movement prediction, and team target assignment | ~0.6k LOC |
+| `astra-6.3` | **Astra 6.3** | Shared team mission & power-up assignment, predictive motion-risk dodging, dynamic safe-zone routing, and coordinated focus fire | ~0.6k LOC |
 | `basic-bot` | **Basic Bot** | Reference baseline: direct chase on nearest enemy, simple obstacle avoidance & brick breaching, unled direct fire, and basic friendly-fire blocking | ~0.25k LOC |
 | `human` | **Human Player** | Single human player control (max 1 tank per match): `WASD` / Arrow Keys 360° movement + mouse 360° aim & fire | — |
 
@@ -87,10 +88,10 @@ npm run preview  # Preview the production build locally
 
 ### 🎮 4 Fun Ways to Play
 
-1. **6-Model 30-Tank Battle Royale**: Add 6 teams in the lobby, assign `opus`, `carbon`, `neon`, `ds`, `astra`, and `sol`, pick a large arena (like `crossfire-arena` or `shattered-district`), and watch who survives.
+1. **8 One-Click Match Presets**: Pick straight from the lobby's 4×2 mode grid—**Random AI Royale (`6×5`)**, **Random Quick Brawl (`6×3`)**, **Solo Royale (`6×1`)**, **Specialist Mirror (`6×4`, all-sniper / demolisher / scout / heavy)**, **Random Duel (`5v5`)**, **Random Tri-Clash (`3×4`)**, **All-Star Mystery Box (`5v5` mixed AIs + random classes)**, and **Human + AI Co-op (`5v5`)**. Re-click randomized cards anytime to rotate fresh lineups or specialist classes.
 2. **X-Ray AI Mind Reading**: Press `G` during a fight to enable the debug overlay, click any tank to lock the camera, then use `P` (pause) + `.` (step +1 tick) to inspect exact lead predictions, bullet weaves, and friendly-fire holds frame by frame.
-3. **Seeded 1v1 Fair Benchmark**: Select `procedural` map, lock a shared map seed, give two bots identical class rosters, and benchmark pure strategy and fire control.
-4. **Human vs. Machine Challenge**: Take control of one tank with `human` and see how long you survive against 360° bullet storms and lead-aiming AI squads.
+3. **Seeded 1v1 Fair Benchmark**: Select `procedural` map, lock a shared map seed, pick **Random Duel (`5v5`)** or **Specialist Mirror (`6×4`)**, and benchmark pure strategy and fire control.
+4. **Human vs. Machine Challenge**: Click **Human + AI Co-op (`5v5`)** or assign any tank to `human`, and see how long you survive against 360° bullet storms and lead-aiming AI squads.
 
 ---
 
@@ -141,7 +142,7 @@ npm run preview  # Preview the production build locally
   - `brick` (default `2 HP`) & `reinforced` (default `5 HP`): Block tanks and shells; destructible by gunfire.
   - `steel`: Indestructible; blocks tanks and shells. `water`: Blocks tanks, **allows shells to fly over**.
 - **Safe Zone (Anti-Stalemate)**:
-  - Shrink starts after `120s` by default and contracts over `75s` to a minimum radius of `120px`, dealing `16 HP/s` outside the ring.
+  - Shrink starts after `90s` by default and contracts over `75s` to a minimum radius of `120px`, dealing `16 HP/s` outside the ring.
   - **No-kill auto-acceleration** is enabled by default: if no tank dies for `15s` straight, the countdown drops by `15s`. Hard match timeout at `300s` decides the winner by surviving tanks → total remaining HP → damage dealt to enemies.
 
 </details>
@@ -214,6 +215,7 @@ tank-team-battle/
 │   │   ├── dsBot.ts                   # DS tactical AI
 │   │   ├── astraBot.ts                # Astra tactical AI
 │   │   ├── solBot.ts                  # Sol tactical AI
+│   │   ├── astra.6.3Bot.ts            # Astra 6.3 tactical AI
 │   │   ├── basicBot.ts                # Baseline reference bot
 │   │   ├── humanController.ts         # Single-player keyboard & mouse controller
 │   │   ├── _template.ts               # Starter template for new algorithms

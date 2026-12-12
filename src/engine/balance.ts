@@ -244,7 +244,7 @@ export const DEFAULT_BALANCE_CONFIG: BalanceConfig = {
   },
   suddenDeath: {
     enabled: true,
-    startTime: 120,
+    startTime: 90,
     shrinkDuration: 75,
     minRadius: 120,
     damagePerSec: 16,

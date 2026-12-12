@@ -37,6 +37,7 @@ This project cleanly decouples the **headless game engine (`src/engine/`)** from
      dsBotAlgorithm,
      astraBotAlgorithm,
      solBotAlgorithm,
+     astra63BotAlgorithm,
      myModelBotAlgorithm, // <-- Add this line
      basicBotAlgorithm,
      humanAlgorithm,

@@ -37,6 +37,7 @@
      dsBotAlgorithm,
      astraBotAlgorithm,
      solBotAlgorithm,
+     astra63BotAlgorithm,
      myModelBotAlgorithm, // <-- 添加这一行
      basicBotAlgorithm,
      humanAlgorithm,

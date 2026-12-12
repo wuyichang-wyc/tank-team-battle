@@ -4,7 +4,7 @@ import { DEFAULT_BALANCE_CONFIG, FIXED_DT, MAX_TEAMS, MAX_TOTAL_TANKS, cloneBala
 import { TankBattleEngine } from '../src/engine/engine';
 import { getSpawnAnchorIndices, shuffleSpawnAnchors } from '../src/engine/maps';
 import type { MatchConfig } from '../src/engine/types';
-import { createPresetTeams, getPresetDefinitions } from '../src/ui/storage';
+import { createPresetTeams, detectActivePreset, getPresetDefinitions } from '../src/ui/storage';
 
 function makeStaticAlgo(id: string, fn: (obs: Parameters<ReturnType<TankAlgorithm['createController']>['update']>[0]) => TankCommand): TankAlgorithm {
   return {
@@ -460,7 +460,8 @@ describe('TankBattleEngine core mechanics', () => {
 
   it('generates valid multi-algorithm quick presets covering all registered AIs', () => {
     const defs = getPresetDefinitions();
-    expect(defs.length).toBeGreaterThanOrEqual(6);
+    expect(defs.length).toBe(8);
+    expect(DEFAULT_BALANCE_CONFIG.suddenDeath.startTime).toBe(90);
 
     for (const def of defs) {
       const teams = createPresetTeams(def.id);
@@ -468,15 +469,62 @@ describe('TankBattleEngine core mechanics', () => {
       expect(teams.length).toBeLessThanOrEqual(MAX_TEAMS);
       const totalTanks = teams.reduce((sum, t) => sum + t.slots.length, 0);
       expect(totalTanks).toBeLessThanOrEqual(MAX_TOTAL_TANKS);
+      expect(detectActivePreset(teams)).toBe(def.id);
     }
+
+    const expectedFlagship = new Set(['opus', 'carbon', 'neon', 'ds', 'astra', 'sol', 'astra-6.3']);
 
     const fullAi = createPresetTeams('all_ai_full');
     const fullAiIds = new Set(fullAi.map((t) => t.slots[0].algorithmId));
-    expect(fullAiIds).toEqual(new Set(['opus', 'carbon', 'neon', 'ds', 'astra', 'sol']));
+    expect(fullAiIds.size).toBe(MAX_TEAMS);
+    expect(fullAi.reduce((s, t) => s + t.slots.length, 0)).toBe(30);
+    for (const id of fullAiIds) {
+      expect(expectedFlagship.has(id)).toBe(true);
+    }
 
-    const fullRoster = createPresetTeams('all_roster_full');
-    const rosterIds = new Set(fullRoster.map((t) => t.slots[0].algorithmId));
-    expect(rosterIds.size).toBe(MAX_TEAMS);
-    expect(fullRoster.reduce((s, t) => s + t.slots.length, 0)).toBe(30);
+    // Re-rolling 6-team flagship preset avoids repeating the exact same 6-team combination
+    const fullAiNext = createPresetTeams('all_ai_full', fullAi);
+    const fullAiNextIds = new Set(fullAiNext.map((t) => t.slots[0].algorithmId));
+    expect(fullAiNextIds.size).toBe(MAX_TEAMS);
+    expect([...fullAiNextIds].sort().join('|')).not.toBe([...fullAiIds].sort().join('|'));
+
+    // Across repeated draws, all flagship AIs (including astra-6.3) are reachable
+    const seen = new Set<string>(fullAiIds);
+    let prev = fullAi;
+    for (let i = 0; i < 30 && seen.size < expectedFlagship.size; i++) {
+      prev = createPresetTeams('all_ai_full', prev);
+      for (const t of prev) seen.add(t.slots[0].algorithmId);
+    }
+    expect(seen).toEqual(expectedFlagship);
+
+    const quickAi = createPresetTeams('all_ai_quick');
+    const quickAiNext = createPresetTeams('all_ai_quick', quickAi);
+    expect(quickAi.length).toBe(MAX_TEAMS);
+    expect(quickAi.every((t) => t.slots.length === 3)).toBe(true);
+    expect(quickAiNext.map((t) => t.slots[0].algorithmId).sort().join('|')).not.toBe(
+      quickAi.map((t) => t.slots[0].algorithmId).sort().join('|'),
+    );
+
+    // Solo Royale (6x1)
+    const solo = createPresetTeams('solo_royale');
+    expect(solo.length).toBe(MAX_TEAMS);
+    expect(solo.every((t) => t.slots.length === 1 && t.slots[0].tankClass === 'assault')).toBe(true);
+
+    // Mirror Specialist Class (6x4) switches specialist class on re-click
+    const mirror1 = createPresetTeams('mirror_class');
+    const mirrorClass1 = mirror1[0].slots[0].tankClass;
+    expect(mirror1.length).toBe(MAX_TEAMS);
+    expect(
+      mirror1.every((t) => t.slots.length === 4 && t.slots.every((s) => s.tankClass === mirrorClass1)),
+    ).toBe(true);
+    const mirror2 = createPresetTeams('mirror_class', mirror1);
+    expect(mirror2[0].slots[0].tankClass).not.toBe(mirrorClass1);
+
+    // All-Star Mystery Box (5v5 mixed flagship AIs + random tankClass)
+    const mystery = createPresetTeams('allstar_mystery');
+    expect(mystery.length).toBe(2);
+    expect(mystery.every((t) => t.slots.length === 5 && t.slots.every((s) => s.tankClass === 'random'))).toBe(true);
+    const mysteryAlgos = new Set(mystery.flatMap((t) => t.slots.map((s) => s.algorithmId)));
+    expect(mysteryAlgos.size).toBe(expectedFlagship.size);
   });
 });
