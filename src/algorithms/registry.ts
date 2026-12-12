@@ -1,4 +1,5 @@
 import { astraBotAlgorithm } from './astraBot';
+import { astra63BotAlgorithm } from './astra.6.3Bot';
 import { basicBotAlgorithm } from './basicBot';
 import { carbonBotAlgorithm } from './carbonBot';
 import { dsBotAlgorithm } from './dsBot';
@@ -22,6 +23,7 @@ const REGISTERED_ALGORITHMS: TankAlgorithm[] = [
   dsBotAlgorithm,
   astraBotAlgorithm,
   solBotAlgorithm,
+  astra63BotAlgorithm,
   basicBotAlgorithm,
   humanAlgorithm,
 ];
