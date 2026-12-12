@@ -176,9 +176,7 @@ Want to see how your favorite LLM or custom tactical algorithm holds up against 
 2. **Register It**: Import and add your bot to `REGISTERED_ALGORITHMS` in [`src/algorithms/registry.ts`](./src/algorithms/registry.ts).
 3. **Test & Battle**: Run `npm test` to validate compliance, then `npm run dev` to throw your bot into the lobby!
 
-> 📖 **Complete SDK, Observation Schema & Helper Utilities (raycast, lead-aim, friendly-fire, A* pathfinding)**:
-> - English Guide: [`src/algorithms/ADDING_ALGORITHMS.md`](./src/algorithms/ADDING_ALGORITHMS.md)
-> - 中文指南：[`src/algorithms/ADDING_ALGORITHMS.zh-CN.md`](./src/algorithms/ADDING_ALGORITHMS.zh-CN.md)
+> 📖 **Complete SDK, Observation Schema & Helper Utilities (raycast, lead-aim, friendly-fire, A\* pathfinding)**: [`src/algorithms/ADDING_ALGORITHMS.md`](./src/algorithms/ADDING_ALGORITHMS.md)
 
 <details>
 <summary><b>📋 Copy-Paste Prompt for Your LLM</b></summary>
@@ -187,9 +185,10 @@ Want to see how your favorite LLM or custom tactical algorithm holds up against 
 First read src/algorithms/ADDING_ALGORITHMS.md, src/algorithms/sdk.ts, and src/algorithms/helpers.ts.
 Then use src/algorithms/_template.ts as a starting point to create a new tank AI algorithm at src/algorithms/<myBot>.ts and register it in src/algorithms/registry.ts.
 Requirements:
-1. Always read dynamic parameters from obs.self.effective* and obs.rules.balance rather than hardcoding stats.
-2. Handle lead-aim shooting, incoming bullet dodging, friendly-fire prevention, class-specific positioning, safe-zone awareness, and team focus-fire coordination.
-3. Add matching automated tests and verify that both `npm test` and `npm run build` pass cleanly.
+1. Fair-play rule: Do NOT read, inspect, copy, or reference any other existing *Bot.ts files in src/algorithms/ — design and implement your algorithm independently from scratch.
+2. Always read dynamic parameters from obs.self.effective* and obs.rules.balance rather than hardcoding stats.
+3. Handle lead-aim shooting, incoming bullet dodging, friendly-fire prevention, class-specific positioning, safe-zone awareness, and team focus-fire coordination.
+4. Add matching automated tests and verify that both `npm test` and `npm run build` pass cleanly.
 ```
 
 </details>

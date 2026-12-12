@@ -176,9 +176,7 @@ npm run preview  # 本地预览生产构建产物
 2. **注册上场**：在 [`src/algorithms/registry.ts`](./src/algorithms/registry.ts) 中导入并加入 `REGISTERED_ALGORITHMS`。
 3. **验证开打**：运行 `npm test` 校验规则合规性，再运行 `npm run dev` 在大厅选中你的 Bot 实战评测！
 
-> 📖 **完整 SDK 接口、观测字段与辅助工具（射线/预判/防误伤/A* 寻路）文档**：
-> - 中文指南：[`src/algorithms/ADDING_ALGORITHMS.zh-CN.md`](./src/algorithms/ADDING_ALGORITHMS.zh-CN.md)
-> - English Guide：[`src/algorithms/ADDING_ALGORITHMS.md`](./src/algorithms/ADDING_ALGORITHMS.md)
+> 📖 **完整 SDK 接口、观测字段与辅助工具（射线/预判/防误伤/A\* 寻路）文档**：[`src/algorithms/ADDING_ALGORITHMS.zh-CN.md`](./src/algorithms/ADDING_ALGORITHMS.zh-CN.md)
 
 <details>
 <summary><b>📋 给大模型的参考提示词（复制即用）</b></summary>
@@ -187,9 +185,10 @@ npm run preview  # 本地预览生产构建产物
 请先阅读 src/algorithms/ADDING_ALGORITHMS.zh-CN.md、src/algorithms/sdk.ts 和 src/algorithms/helpers.ts。
 然后参考 src/algorithms/_template.ts，在 src/algorithms/ 目录下为我新建一个名为 <myBot>.ts 的坦克 AI 算法，并注册到 src/algorithms/registry.ts。
 要求：
-1. 严格通过 obs.self.effective* 和 obs.rules.balance 动态读取参数，不硬编码数值；
-2. 兼顾精准预判射击、躲避来袭炮弹、防友军误伤、兵种走位差异、安全区缩圈与团队集火协同；
-3. 完成后补充对应测试并运行 npm test 与 npm run build 确保全部通过。
+1. 公平竞技原则：严禁读取、查看、参考或照抄 src/algorithms/ 目录下其他已有的 *Bot.ts 文件，请完全独立设计并实现你的算法；
+2. 严格通过 obs.self.effective* 和 obs.rules.balance 动态读取参数，不硬编码数值；
+3. 兼顾精准预判射击、躲避来袭炮弹、防友军误伤、兵种走位差异、安全区缩圈与团队集火协同；
+4. 完成后补充对应测试并运行 npm test 与 npm run build 确保全部通过。
 ```
 
 </details>
