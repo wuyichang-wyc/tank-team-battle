@@ -3,6 +3,7 @@ import { astra63BotAlgorithm } from './astra.6.3Bot';
 import { basicBotAlgorithm } from './basicBot';
 import { carbonBotAlgorithm } from './carbonBot';
 import { dsBotAlgorithm } from './dsBot';
+import { ds2BotAlgorithm } from './ds2Bot';
 import { humanAlgorithm } from './humanController';
 import { neonBotAlgorithm } from './neonBot';
 import { opusBotAlgorithm } from './opusBot';
@@ -21,6 +22,7 @@ const REGISTERED_ALGORITHMS: TankAlgorithm[] = [
   carbonBotAlgorithm,
   neonBotAlgorithm,
   dsBotAlgorithm,
+  ds2BotAlgorithm,
   astraBotAlgorithm,
   solBotAlgorithm,
   astra63BotAlgorithm,

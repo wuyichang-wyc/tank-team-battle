@@ -472,7 +472,7 @@ describe('TankBattleEngine core mechanics', () => {
       expect(detectActivePreset(teams)).toBe(def.id);
     }
 
-    const expectedFlagship = new Set(['opus', 'carbon', 'neon', 'ds', 'astra', 'sol', 'astra-6.3']);
+    const expectedFlagship = new Set(['opus', 'carbon', 'neon', 'ds', 'ds2', 'astra', 'sol', 'astra-6.3']);
 
     const fullAi = createPresetTeams('all_ai_full');
     const fullAiIds = new Set(fullAi.map((t) => t.slots[0].algorithmId));
