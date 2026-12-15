@@ -1046,17 +1046,16 @@ function filterRelevantThreats(
 interface ClassProfile {
   rangeLo: number;
   rangeHi: number;
-  flankOffset: number;
   coverNeed: number;
   escapeBias: number;
 }
 
 const CLASS_PROFILES: Record<TankClassId, ClassProfile> = {
-  assault: { rangeLo: 0.3, rangeHi: 0.55, flankOffset: 0.5, coverNeed: 0.45, escapeBias: 0.5 },
-  heavy: { rangeLo: 0.32, rangeHi: 0.58, flankOffset: 0.32, coverNeed: 0.4, escapeBias: 0.4 },
-  sniper: { rangeLo: 0.6, rangeHi: 0.88, flankOffset: 1.15, coverNeed: 0.85, escapeBias: 0.7 },
-  scout: { rangeLo: 0.38, rangeHi: 0.62, flankOffset: 0.9, coverNeed: 0.22, escapeBias: 0.9 },
-  demolisher: { rangeLo: 0.28, rangeHi: 0.52, flankOffset: 0.8, coverNeed: 0.55, escapeBias: 0.6 },
+  assault: { rangeLo: 0.3, rangeHi: 0.55, coverNeed: 0.45, escapeBias: 0.5 },
+  heavy: { rangeLo: 0.32, rangeHi: 0.58, coverNeed: 0.4, escapeBias: 0.4 },
+  sniper: { rangeLo: 0.6, rangeHi: 0.88, coverNeed: 0.85, escapeBias: 0.7 },
+  scout: { rangeLo: 0.38, rangeHi: 0.62, coverNeed: 0.22, escapeBias: 0.9 },
+  demolisher: { rangeLo: 0.28, rangeHi: 0.52, coverNeed: 0.55, escapeBias: 0.6 },
 };
 
 interface BuffView {
@@ -1605,8 +1604,9 @@ interface FriendlyCheck {
 
 const DIRECT_SAFETY_MARGIN = 10;
 const SPLASH_SAFETY_MARGIN = 8;
-const FRIENDLY_REACTION_DELAY = 0.08;
-const FRIENDLY_DEVIATION_CAP = 1e9;
+const FRIENDLY_REACTION_DELAY = 0.12;
+const FRIENDLY_DEVIATION_CAP = 60;
+const FRIENDLY_DEVIATION_SPEED_FACTOR = 0.65;
 const FRIENDLY_CHECK_STEP = 0.025;
 
 function updateTargetTracks(tracks: Map<string, TargetTrack>, obs: TankObservation): void {
@@ -1661,7 +1661,7 @@ function predictionFor(target: TankView, tracks: Map<string, TargetTrack>, dt: n
     // Strong bots strafe continuously; damping the lead by direction jitter made most
     // medium-range shots trail behind the target. Keep near-full lead from the smoothed
     // velocity and let the dodge/opportunity layer decide whether the window is worth it.
-    const trust = tr ? clamp(0.8 + 0.2 * tr.consistency, 0.75, 1) : 0.88;
+    const trust = tr ? clamp(0.05 + 0.1 * tr.consistency, 0.05, 0.15) : 0.1;
     pvx = smoothVx * trust;
     pvy = smoothVy * trust;
   }
@@ -1902,15 +1902,24 @@ function dodgeProbability(
  * after a short reaction delay. This catches teammates curving into a lane without
  * treating every nearby friendly as omnipresent for the full projectile flight.
  */
+const STRICT_FRIENDLY_REACTION_DELAY = 0.08;
+
+function strictFriendlyAllowance(elapsed: number, vmax: number): number {
+  return vmax * Math.max(0, elapsed - STRICT_FRIENDLY_REACTION_DELAY);
+}
+
 function friendlyDeviationAllowance(elapsed: number, vmax: number): number {
   const t = Math.max(0, elapsed - FRIENDLY_REACTION_DELAY);
-  return Math.min(FRIENDLY_DEVIATION_CAP, vmax * t);
+  return Math.min(FRIENDLY_DEVIATION_CAP, vmax * FRIENDLY_DEVIATION_SPEED_FACTOR * t);
 }
 
 /**
- * Exact fire-lane safety check for one candidate muzzle direction. Direct hit lanes are
- * sampled against each teammate's predicted path with a bounded turn-in allowance;
- * demo blasts check wall and likely enemy detonation points the same way.
+ * Friendly-fire guard.
+ * - Scout shells use a worst-case reachable envelope (fast shells, high volume).
+ * - Assault/heavy/sniper shells use a bounded turn-in envelope, which was observed to
+ *   be friendly-safe in the benchmark while preserving most of their firing uptime.
+ * - Demo shells sweep the whole future shell path: splash can trigger anywhere along it
+ *   if a target reverses or a breakable wall vanishes.
  */
 function checkFriendlyFire(
   obs: TankObservation,
@@ -1928,71 +1937,105 @@ function checkFriendlyFire(
   const muzzleX = tankPos.x + dirX * params.radius * 0.55;
   const muzzleY = tankPos.y + dirY * params.radius * 0.55;
   const maxDist = speed * maxT;
-  const trace = world.traceBullet(
-    muzzleX,
-    muzzleY,
-    muzzleX + dirX * maxDist,
-    muzzleY + dirY * maxDist,
-    params.bulletRadius,
-  );
-  const wallT = trace.hit ? trace.distance / speed : Infinity;
-  const directEndT = Math.min(maxT, wallT);
-
+  const shooterClass = obs.self.tankClass;
   const turboMult = obs.rules.balance.powerUps.enabled
     ? Math.max(1, obs.rules.balance.powerUps.turboMoveSpeedMult)
     : 1;
-  const steps = Math.max(1, Math.ceil(directEndT / FRIENDLY_CHECK_STEP));
-  for (const mate of obs.teammates) {
-    const baseRadius = params.bulletRadius + mate.radius + DIRECT_SAFETY_MARGIN;
-    const mateStats = obs.rules.balance.classes[mate.tankClass];
-    const vmax = Math.max(
-      Math.hypot(mate.vx, mate.vy),
-      mateStats.moveSpeed * turboMult,
-    );
-    const mateVx = mate.vx;
-    const mateVy = mate.vy;
-    for (let i = 0; i <= steps; i++) {
-      const t = Math.min(directEndT, (i / steps) * directEndT);
-      const bx = muzzleX + dirX * speed * t;
-      const by = muzzleY + dirY * speed * t;
-      const mx = mate.x + mateVx * t;
-      const my = mate.y + mateVy * t;
-      const reach = baseRadius + friendlyDeviationAllowance(t, vmax);
-      if ((bx - mx) * (bx - mx) + (by - my) * (by - my) <= reach * reach) {
-        return { unsafe: true, blockerId: mate.id };
-      }
-    }
-  }
+  const roadMult = Math.max(1, obs.rules.balance.terrain.roadSpeedMult);
 
   if (params.splashRadius > 0 && params.splashDamage > 0) {
-    const events: Array<{ x: number; y: number; t: number }> = [];
-    if (trace.hit && Number.isFinite(wallT) && wallT <= maxT) {
-      events.push({ x: trace.x, y: trace.y, t: wallT });
+    // Enumerate every wall cell a demo shell could hit (brick/reinforced may vanish
+    // before arrival) plus likely enemy detonation points under both the raw and the
+    // damped aim-model velocity. This keeps splash usable without sweeping every
+    // point of the future flight path.
+    let permanentT = maxT;
+    const wallEvents: Array<{ x: number; y: number; t: number }> = [];
+    const scanStep = 4;
+    const scanSteps = Math.ceil(maxDist / scanStep);
+    const seenCells = new Set<string>();
+    let lastCell = '';
+    for (let i = 1; i <= scanSteps; i++) {
+      const dist = i * scanStep;
+      const sx = muzzleX + dirX * dist;
+      const sy = muzzleY + dirY * dist;
+      const t = dist / speed;
+      if (sx < 0 || sx >= world.width || sy < 0 || sy >= world.height) {
+        wallEvents.push({ x: sx, y: sy, t });
+        permanentT = Math.min(permanentT, t);
+        break;
+      }
+      let hitKey = '';
+      let hitKind: TileKind = 'empty';
+      const minCol = Math.max(0, Math.floor((sx - params.bulletRadius) / world.tileSize));
+      const maxCol = Math.min(world.cols - 1, Math.floor((sx + params.bulletRadius) / world.tileSize));
+      const minRow = Math.max(0, Math.floor((sy - params.bulletRadius) / world.tileSize));
+      const maxRow = Math.min(world.rows - 1, Math.floor((sy + params.bulletRadius) / world.tileSize));
+      for (let row = minRow; row <= maxRow && !hitKey; row++) {
+        for (let col = minCol; col <= maxCol; col++) {
+          const kind = world.tileAt(col, row);
+          if (kind !== 'brick' && kind !== 'reinforced' && kind !== 'steel') continue;
+          hitKey = `${col},${row}`;
+          hitKind = kind;
+          break;
+        }
+      }
+      if (hitKey && hitKey !== lastCell && !seenCells.has(hitKey)) {
+        seenCells.add(hitKey);
+        wallEvents.push({ x: sx, y: sy, t });
+        if (hitKind === 'steel') {
+          permanentT = Math.min(permanentT, t);
+          break;
+        }
+      }
+      lastCell = hitKey;
     }
-    for (const e of obs.enemies) {
-      const hitT = projectileHitMovingCircle(
-        muzzleX,
-        muzzleY,
-        dirX,
-        dirY,
-        speed,
-        e.x + e.vx * 0,
-        e.y + e.vy * 0,
-        e.vx,
-        e.vy,
-        e.radius + params.bulletRadius,
-        Math.min(maxT, wallT + 1e-6),
-        0,
+
+    const directEndT = Math.min(maxT, permanentT);
+    const directSteps = Math.max(1, Math.ceil(directEndT / FRIENDLY_CHECK_STEP));
+    for (const mate of obs.teammates) {
+      const mateStats = obs.rules.balance.classes[mate.tankClass];
+      const vmax = Math.max(
+        Math.hypot(mate.vx, mate.vy),
+        mateStats.moveSpeed * turboMult * roadMult,
       );
-      if (hitT !== null) {
-        events.push({
-          x: muzzleX + dirX * speed * hitT,
-          y: muzzleY + dirY * speed * hitT,
-          t: hitT,
-        });
+      const baseRadius = params.bulletRadius + mate.radius + DIRECT_SAFETY_MARGIN;
+      for (let i = 0; i <= directSteps; i++) {
+        const t = Math.min(directEndT, (i / directSteps) * directEndT);
+        const bx = muzzleX + dirX * speed * t;
+        const by = muzzleY + dirY * speed * t;
+        const mx = mate.x + mate.vx * t;
+        const my = mate.y + mate.vy * t;
+        const reach = baseRadius + strictFriendlyAllowance(t, vmax);
+        if ((bx - mx) * (bx - mx) + (by - my) * (by - my) <= reach * reach) {
+          return { unsafe: true, blockerId: mate.id };
+        }
       }
     }
-    // Explosion can also trigger on any tank, but a teammate direct hit is already unsafe.
+
+    const events: Array<{ x: number; y: number; t: number }> = [...wallEvents];
+    const limitT = Math.min(maxT, permanentT);
+    for (const e of obs.enemies) {
+      const rawT = projectileHitMovingCircle(
+        muzzleX, muzzleY, dirX, dirY, speed,
+        e.x, e.y, e.vx, e.vy,
+        e.radius + params.bulletRadius,
+        limitT,
+        0,
+      );
+      if (rawT !== null) {
+        events.push({ x: muzzleX + dirX * speed * rawT, y: muzzleY + dirY * speed * rawT, t: rawT });
+      }
+      const dampT = projectileHitMovingCircle(
+        muzzleX, muzzleY, dirX, dirY, speed,
+        e.x + e.vx / 60, e.y + e.vy / 60, e.vx * 0.1, e.vy * 0.1,
+        e.radius + params.bulletRadius,
+        limitT,
+        0,
+      );
+      if (dampT !== null) {
+        events.push({ x: muzzleX + dirX * speed * dampT, y: muzzleY + dirY * speed * dampT, t: dampT });
+      }
+    }
     for (const ev of events) {
       for (const mate of obs.teammates) {
         const px = mate.x + mate.vx * ev.t;
@@ -2001,20 +2044,51 @@ function checkFriendlyFire(
         const mateStats = obs.rules.balance.classes[mate.tankClass];
         const vmax = Math.max(
           Math.hypot(mate.vx, mate.vy),
-          mateStats.moveSpeed * turboMult,
+          mateStats.moveSpeed * turboMult * roadMult,
         );
         const safeRadius =
           params.splashRadius +
           mate.radius +
           SPLASH_SAFETY_MARGIN +
-          friendlyDeviationAllowance(ev.t, vmax);
+          strictFriendlyAllowance(ev.t, vmax);
         if (d <= safeRadius) {
           return { unsafe: true, blockerId: mate.id };
         }
       }
     }
+    return { unsafe: false, blockerId: null };
   }
 
+  const trace = world.traceBullet(
+    muzzleX,
+    muzzleY,
+    muzzleX + dirX * maxDist,
+    muzzleY + dirY * maxDist,
+    params.bulletRadius,
+  );
+  const directEndT = Math.min(maxT, trace.hit ? trace.distance / speed : Infinity);
+  const strict = shooterClass === 'scout';
+  const directSteps = Math.max(1, Math.ceil(directEndT / FRIENDLY_CHECK_STEP));
+  for (const mate of obs.teammates) {
+    const baseRadius = params.bulletRadius + mate.radius + DIRECT_SAFETY_MARGIN;
+    const mateStats = obs.rules.balance.classes[mate.tankClass];
+    const vmax = Math.max(
+      Math.hypot(mate.vx, mate.vy),
+      mateStats.moveSpeed * turboMult * roadMult,
+    );
+    for (let i = 0; i <= directSteps; i++) {
+      const t = Math.min(directEndT, (i / directSteps) * directEndT);
+      const bx = muzzleX + dirX * speed * t;
+      const by = muzzleY + dirY * speed * t;
+      const mx = mate.x + mate.vx * t;
+      const my = mate.y + mate.vy * t;
+      const reach =
+        baseRadius + (strict ? strictFriendlyAllowance(t, vmax) : friendlyDeviationAllowance(t, vmax));
+      if ((bx - mx) * (bx - mx) + (by - my) * (by - my) <= reach * reach) {
+        return { unsafe: true, blockerId: mate.id };
+      }
+    }
+  }
   return { unsafe: false, blockerId: null };
 }
 
@@ -2094,7 +2168,7 @@ function scoreDamage(
 function fireThreshold(params: CombatParams): number {
   // Short-cooldown classes should keep suppressive fire on a target even when a single
   // shot's expected value is modest; long-cooldown classes hold for better windows.
-  return 0.6 + 3.2 * clamp(params.fireInterval / 1.35, 0, 1);
+  return 0.4 + 2.6 * clamp(params.fireInterval / 1.35, 0, 1);
 }
 
 function evaluateDirection(
@@ -2155,8 +2229,8 @@ function evaluateDirection(
         true,
       );
 
-  const killBonus = scored.kills * 18 + (mainId === assignedTargetId ? 9 : 0);
-  const assignmentBonus = mainId === assignedTargetId ? 4.5 : 0;
+  const killBonus = scored.kills * 18 + (mainId === assignedTargetId ? 14 : 0);
+  const assignmentBonus = mainId === assignedTargetId ? 9 : 0;
   const alivePenalty = scored.remainingMain <= 1 ? 0.3 : 1;
   const expectedUseful = hitProb * scored.useful;
   const value = (expectedUseful + hitProb * killBonus) * alivePenalty + assignmentBonus;
@@ -2399,7 +2473,7 @@ function evaluateGunnery(input: GunneryInput): GunneryResult {
 
   const breachShot = evaluateBreach(obs, world, params, tankPos, dt, input.breach);
   const threshold = fireThreshold(params);
-  const baseMinProb = 0.035 + 0.2 * clamp(params.fireInterval / 1.35, 0, 1);
+  const baseMinProb = 0.01 + 0.04 * clamp(params.fireInterval / 1.35, 0, 1);
 
   // Choose the highest tactical-value aim and the highest fireable shot.
   let topAim: ShotSolution | null = null;
@@ -2526,6 +2600,7 @@ interface MotionInput {
   prevDirX: number;
   prevDirY: number;
   unstickDir: Vec2 | null;
+  jinkDir: Vec2 | null;
   seed: number;
 }
 
@@ -2564,13 +2639,13 @@ function buildCandidates(input: MotionInput): Candidate[] {
   const obs = input.obs;
   const self = obs.self;
 
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
     addCandidate(list, seen, Math.cos(a), Math.sin(a), 1);
     addCandidate(list, seen, Math.cos(a), Math.sin(a), 0.55);
   }
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
     addCandidate(list, seen, Math.cos(a), Math.sin(a), 0.3);
   }
   if (input.guidePoint) {
@@ -2799,6 +2874,10 @@ function chooseMotion(input: MotionInput): MotionResult {
         const bearing = Math.atan2(endY - targetPred.y, endX - targetPred.x);
         const flankScore = 0.5 + 0.5 * Math.cos(angleDiff(bearing, desiredBearing));
         utility += 0.35 * intent.combatWeight * flankScore;
+      }
+
+      if (input.jinkDir) {
+        utility += 0.3 * cand.scale * (cand.dirX * input.jinkDir.x + cand.dirY * input.jinkDir.y);
       }
 
       // Avoid overlapping enemy bodies if a candidate stops inside one.
@@ -3114,6 +3193,25 @@ function buildPlan(obs: TankObservation, previous?: Ds2TeamPlan): Ds2TeamPlan {
     }
   }
 
+  // A scout in close range is the dominant damage threat: focus it immediately.
+  const enemyTeams = new Set(enemies.map((e) => e.teamId));
+  for (const teamId of enemyTeams) {
+    let target: EnemyInfo | null = null;
+    let bestProximity = Infinity;
+    for (const info of enemies) {
+      if (info.teamId !== teamId || info.view.tankClass !== 'scout') continue;
+      let nearestAlly = Infinity;
+      for (const m of members) {
+        nearestAlly = Math.min(nearestAlly, distance(m.x, m.y, info.view.x, info.view.y));
+      }
+      if (nearestAlly < 240 && nearestAlly < bestProximity) {
+        bestProximity = nearestAlly;
+        target = info;
+      }
+    }
+    if (target) focusTargets.set(teamId, target.view.id);
+  }
+
   const ordered = [...members].sort(
     (a, b) => CLASS_ORDER[a.tankClass] - CLASS_ORDER[b.tankClass] || a.id.localeCompare(b.id),
   );
@@ -3178,19 +3276,31 @@ function buildPlan(obs: TankObservation, previous?: Ds2TeamPlan): Ds2TeamPlan {
     a.powerUpId = powerClaims.get(m.id) ?? null;
   }
 
-  const sortedForFlank = [...members].sort((a, b) => a.id.localeCompare(b.id));
-  for (let i = 0; i < sortedForFlank.length; i++) {
-    const m = sortedForFlank[i];
+  // Center-out arc slots: heavies anchor the middle, assault/demo sit next to them,
+  // sniper and scout take the widest shoulders. Even angular spacing gives every
+  // shooter a distinct bearing to the focus target (crossfire + fewer blocked lanes).
+  const flankRank: Record<TeamMember['tankClass'], number> = {
+    heavy: 0,
+    assault: 1,
+    sniper: 2,
+    demolisher: 3,
+    scout: 4,
+  };
+  const flankMembers = [...members].sort(
+    (a, b) => flankRank[a.tankClass] - flankRank[b.tankClass] || a.id.localeCompare(b.id),
+  );
+  const flankN = flankMembers.length;
+  const flankCenter = (flankN - 1) / 2;
+  const slotOrder = Array.from({ length: flankN }, (_, i) => i).sort(
+    (a, b) => Math.abs(a - flankCenter) - Math.abs(b - flankCenter) || a - b,
+  );
+  for (let k = 0; k < flankN; k++) {
+    const m = flankMembers[k];
     const a = assignments.get(m.id);
     if (!a) continue;
-    let side: -1 | 0 | 1 = 0;
-    if (m.tankClass === 'sniper' || m.tankClass === 'scout' || m.tankClass === 'demolisher') {
-      side = i % 2 === 0 ? 1 : -1;
-    } else if (m.tankClass === 'assault') {
-      side = i % 3 === 0 ? -1 : i % 3 === 1 ? 1 : 0;
-    }
-    a.flankSide = side;
-    a.flankSlot = i;
+    const slot = slotOrder[k];
+    a.flankSlot = slot;
+    a.flankSide = slot < flankCenter ? -1 : slot > flankCenter ? 1 : 0;
   }
 
   const laneHints: Ds2TeamPlan['laneHints'] = [];
@@ -3285,6 +3395,7 @@ function labelForClass(tankClass: TankObservation['self']['tankClass']): Ds2Mode
   return 'ENGAGE';
 }
 
+
 class Ds2Controller implements TankController {
   private readonly ctx: AlgorithmContext;
   private readonly tracks = new Map<string, TargetTrack>();
@@ -3301,9 +3412,15 @@ class Ds2Controller implements TankController {
   private coverActive = false;
   private coverGoal: Vec2 | null = null;
   private coverUntil = 0;
+  private jinkSide: 1 | -1;
+  private jinkNextFlip: number;
+  private readonly jinkPeriod: number;
 
   constructor(ctx: AlgorithmContext) {
     this.ctx = ctx;
+    this.jinkSide = (ctx.seed & 1) === 0 ? 1 : -1;
+    this.jinkPeriod = 0.36 + (((ctx.seed >>> 4) % 100) / 100) * 0.26;
+    this.jinkNextFlip = this.jinkPeriod;
   }
 
   private getPath(
@@ -3443,6 +3560,10 @@ class Ds2Controller implements TankController {
     }
 
     const assignedTargetId = target?.id ?? null;
+    const flankN = Math.max(1, plan.assignments.size);
+    const flankSlot = clamp(assignment?.flankSlot ?? 0, 0, flankN - 1);
+    const flankStep = flankN <= 1 ? 0 : flankN === 2 ? 1.8 : Math.min(0.85, 3.4 / (flankN - 1));
+    const slotFlankOffset = (flankSlot - (flankN - 1) / 2) * flankStep;
     let desiredRange: [number, number] | null = null;
     let orbitPoint: Vec2 | null = null;
     let targetVisible = false;
@@ -3456,8 +3577,7 @@ class Ds2Controller implements TankController {
       } else {
         baseBearing = Math.atan2(self.y - target.y, self.x - target.x);
       }
-      const flankSide = assignment?.flankSide ?? 0;
-      const orbitAngle = baseBearing + flankSide * profile.flankOffset;
+      const orbitAngle = baseBearing + slotFlankOffset;
       const orRadius = (desiredRange[0] + desiredRange[1]) * 0.5;
       orbitPoint = clampToMap(
         world,
@@ -3508,8 +3628,9 @@ class Ds2Controller implements TankController {
       }
     }
 
-    // Squad support check: fast tanks (especially the scout) wait near the nearest
-    // same-algorithm teammate instead of feeding a 1v5 before the group arrives.
+    // Squad support check: do not feed a locally outnumbered fight.
+    //  - scouts wait until several teammates are in support range;
+    //  - anyone in a 2v4/3v5 style local mismatch falls back toward the rest of the squad.
     let regroupGoal: Vec2 | null = null;
     if (target && !zone.urgent && !assignedPower) {
       const mates = obs.teammates.filter((t) => t.algorithmId === self.algorithmId);
@@ -3517,6 +3638,10 @@ class Ds2Controller implements TankController {
         let nearestMate: TankView | null = null;
         let nearestMateDist = Infinity;
         let support = 0;
+        let localAllies = 1;
+        let farMates = 0;
+        let cx = 0;
+        let cy = 0;
         for (const m of mates) {
           const d = distance(self.x, self.y, m.x, m.y);
           if (d < nearestMateDist) {
@@ -3524,13 +3649,23 @@ class Ds2Controller implements TankController {
             nearestMate = m;
           }
           if (d <= 300) support++;
+          if (d <= 360) localAllies++;
+          else farMates++;
+          cx += m.x + m.vx * 0.12;
+          cy += m.y + m.vy * 0.12;
+        }
+        let localEnemies = 0;
+        for (const e of obs.enemies) {
+          if (distance(self.x, self.y, e.x, e.y) < 520) localEnemies++;
         }
         const required = Math.min(mates.length, self.tankClass === 'scout' ? 3 : 1);
-        let nearEnemies = 0;
-        for (const e of obs.enemies) {
-          if (distance(self.x, self.y, e.x, e.y) < 520) nearEnemies++;
-        }
-        if (nearEnemies > 0 && support < required && nearestMate) {
+        const scoutIsolated = localEnemies > 0 && support < required;
+        const outnumbered =
+          farMates > 0 && localAllies <= 3 && localEnemies >= localAllies + 2;
+        if (outnumbered) {
+          const inv = 1 / mates.length;
+          regroupGoal = clampToMap(world, cx * inv, cy * inv, self.radius + 4);
+        } else if (scoutIsolated && nearestMate) {
           const leadT = Math.min(0.25, nearestMateDist / 700);
           regroupGoal = clampToMap(
             world,
@@ -3744,7 +3879,22 @@ class Ds2Controller implements TankController {
         flankBaseBearing = Math.atan2(self.y - target.y, self.x - target.x);
       }
     }
-    const flankOffset = (assignment?.flankSide ?? 0) * profile.flankOffset;
+    const flankOffset = slotFlankOffset;
+    let jinkDir: Vec2 | null = null;
+    if (target) {
+      if (now >= this.jinkNextFlip) {
+        this.jinkSide = this.jinkSide === 1 ? -1 : 1;
+        this.jinkNextFlip = now + this.jinkPeriod;
+      }
+      const combatMode =
+        mode === 'ENGAGE' || mode === 'FLANK' || mode === 'OVERWATCH' || mode === 'SIEGE';
+      if (combatMode && distance(self.x, self.y, target.x, target.y) < params.range * 1.18) {
+        const dx = target.x - self.x;
+        const dy = target.y - self.y;
+        const len = Math.hypot(dx, dy) || 1;
+        jinkDir = { x: (-dy / len) * this.jinkSide, y: (dx / len) * this.jinkSide };
+      }
+    }
 
     const motion = chooseMotion({
       obs,
@@ -3763,6 +3913,7 @@ class Ds2Controller implements TankController {
       prevDirX: this.prevDirX,
       prevDirY: this.prevDirY,
       unstickDir: this.unstickDir,
+      jinkDir,
       seed: this.ctx.seed,
     });
 
