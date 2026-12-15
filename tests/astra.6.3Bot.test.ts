@@ -29,9 +29,16 @@ function arena(type: TankClassId = 'assault') {
   return obs;
 }
 
-function decide(obs: TankObservation) {
+function addSteelInRing(obs: TankObservation) {
+  const { cols, rows, tiles } = obs.map;
+  const cells = [...tiles];
+  cells[(rows / 2 + 1) * cols + cols / 2] = 'steel';
+  obs.map = { ...obs.map, tiles: cells };
+}
+
+function decide(obs: TankObservation, seed = 63) {
   const controller = getAlgorithmById(id).createController({
-    tankId: obs.self.id, teamId: obs.self.teamId, tankClass: obs.self.tankClass, seed: 63,
+    tankId: obs.self.id, teamId: obs.self.teamId, tankClass: obs.self.tankClass, seed,
   });
   return controller.update(obs, new Map());
 }
@@ -140,6 +147,70 @@ describe('Astra 6.3', () => {
     obs.enemies = [opponent];
     obs.tick++;
     expect(controller.update(obs, memory).moveX).toBeGreaterThan(0.7);
+  });
+
+  it('limits pursuit only in six-team games with a blocked final ring until the last rival', () => {
+    const obs = arena();
+    const rival = obs.enemies[0];
+    const others = ['c', 'd', 'e', 'f'].map((teamId, i) => ({
+      ...rival, teamId, id: teamId + '_u1', x: 1200, y: 300 + i * 80,
+    }));
+    const controller = getAlgorithmById(id).createController({
+      tankId: obs.self.id, teamId: obs.self.teamId, tankClass: obs.self.tankClass, seed: 63,
+    });
+    const memory = new Map();
+    obs.enemies = [rival, ...others];
+    expect(decide(obs).moveX).toBeGreaterThan(0.7);
+    addSteelInRing(obs);
+    expect(controller.update(obs, memory).moveX).toBeLessThan(0.3);
+    obs.tick++;
+    obs.enemies = [rival, others[0]];
+    expect(controller.update(obs, memory).moveX).toBeLessThan(0.3);
+    // Same remaining opponents in a match that started with only three teams.
+    expect(decide(obs).moveX).toBeGreaterThan(0.7);
+    obs.tick++;
+    obs.enemies = [rival];
+    expect(controller.update(obs, memory).moveX).toBeGreaterThan(0.7);
+  });
+
+  it('counts rival teams, not tanks, in a five-on-five opening', () => {
+    const obs = arena();
+    addSteelInRing(obs);
+    const rival = obs.enemies[0];
+    obs.teammates = Array.from({ length: 4 }, (_, i) => ({
+      ...obs.self, id: 'a_u' + (i + 2), x: 240, y: 250 + i * 80,
+    }));
+    obs.enemies = [rival, ...obs.teammates.map((t, i) => ({
+      ...rival, id: 'b_u' + (i + 2), x: 1000, y: t.y,
+    }))];
+    expect(decide(obs).moveX).toBeGreaterThan(0.7);
+
+    // With one rival team the original return path goes straight to the inner ring.
+    const z = obs.map.safeZone;
+    obs.map.safeZone = { ...z, currentRadius: 400, remainingShrinkTime: 28 };
+    obs.self = { ...obs.self, x: z.cx - 395, y: z.cy };
+    const dest = decide(obs).debug?.path?.at(-1);
+    expect(dest?.x).toBeCloseTo(z.cx - z.minRadius * 0.48);
+  });
+
+  it('returns partway into a shrinking zone and keeps outer formation slots inside the final ring', () => {
+    const obs = arena();
+    addSteelInRing(obs);
+    const z = obs.map.safeZone;
+    obs.enemies = ['b', 'c', 'd', 'e', 'f'].map((teamId, i) => ({
+      ...obs.enemies[0], teamId, id: teamId + '_u1', x: 1300, y: z.cy + (i - 2) * 50,
+    }));
+    function destinationRadius(currentRadius: number, time: number, radial: number) {
+      obs.map.safeZone = { ...z, currentRadius, remainingShrinkTime: time };
+      obs.self = { ...obs.self, x: z.cx - radial, y: z.cy };
+      const dest = decide(obs, 8).debug?.path?.at(-1);
+      if (!dest) throw new Error('Expected a clear path on the left side of the ring');
+      return Math.hypot(dest.x - z.cx, dest.y - z.cy);
+    }
+    const retreat = destinationRadius(400, 28, 395);
+    expect(retreat).toBeGreaterThan(z.minRadius);
+    expect(retreat).toBeLessThan(350);
+    expect(destinationRadius(z.minRadius, 0, 25)).toBeLessThanOrEqual(z.minRadius - obs.self.radius);
   });
 
   it('allocates a single repair pack to the wounded member regardless of update order', () => {

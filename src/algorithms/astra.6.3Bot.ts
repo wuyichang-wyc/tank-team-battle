@@ -49,6 +49,7 @@ interface Plan {
   tick: number;
   count: number;
   groups: number;
+  crowdedRing: boolean;
   anchor: Vec2;
   focus: string;
   strong: boolean;
@@ -91,6 +92,11 @@ function teamPlan(obs: TankObservation, memory: Map<string, unknown>): Plan {
       (prev?.focus === e.id ? 65 : 0) - Math.max(0, distance(e, c) - z.currentRadius);
     if (score > best) { best = score; focus = e; }
   }
+  // With six teams and permanent obstacles in the final ring, stagger the return.
+  // Decide once, before the first elimination changes the number of visible teams.
+  const crowdedRing = prev?.crowdedRing ?? (groups.size === 5 && z.enabled &&
+    map.tiles.some((tile, i) => tile === 'steel' &&
+      distance(c, tileCenter(map, i % map.cols, Math.floor(i / map.cols))) <= z.minRadius));
   const strong = hp > Math.max(0, ...groups.values()) * 1.2;
   // At the engine's 300 s cap only living tanks and actual HP count first.
   // Total damage is unavailable to the controller, so treat ties as uncertain.
@@ -102,12 +108,15 @@ function teamPlan(obs: TankObservation, memory: Map<string, unknown>): Plan {
   // In a free-for-all, prefer a reachable, less crowded sector on our side.
   let anchor: Vec2 = focus ?? c;
   if (groups.size > 1 && !trailing) {
-    const r = Math.min(Math.hypot(c.x, c.y) * 0.93, radiusAfter(z, 5) * 0.87);
+    const r = crowdedRing
+      ? Math.min(Math.hypot(c.x, c.y), radiusAfter(z, 1) - 12)
+      : Math.min(Math.hypot(c.x, c.y) * 0.93, radiusAfter(z, 5) * 0.87);
+    const margin = crowdedRing ? 62 : 84;
     let min = Infinity;
     for (let i = 0; i < 48; i++) {
       const p = from(c, direction(i * TAU / 48), r);
-      p.x = clamp(p.x, 84, map.width - 84);
-      p.y = clamp(p.y, 84, map.height - 84);
+      p.x = clamp(p.x, margin, map.width - margin);
+      p.y = clamp(p.y, margin, map.height - margin);
       if (!isCircleWalkable(map, p.x, p.y, s.radius)) continue;
       let cost = distance(mean, p) * 0.78 + (prev ? 0.35 * distance(prev.anchor, p) : 0);
       for (const e of enemies) cost += Math.max(0, 600 - distance(e, p)) * 0.44;
@@ -137,7 +146,7 @@ function teamPlan(obs: TankObservation, memory: Map<string, unknown>): Plan {
     taken.add(b.item);
   }
   const plan: Plan = {
-    tick, count, groups: groups.size, anchor, focus: focus?.id ?? '', strong, trailing,
+    tick, count, groups: groups.size, crowdedRing, anchor, focus: focus?.id ?? '', strong, trailing,
     items, tracks, reservations: new Map(), walls: new Map(),
   };
   memory.set(MEMORY, plan);
@@ -413,6 +422,8 @@ function chooseMove(obs: TankObservation, wish: Vec2, last: Vec2, plan: Plan,
   const speed = s.effectiveMoveSpeed * speedAt(obs, s);
   const z = map.safeZone;
   const future = radiusAfter(z, 0.32) - 12;
+  // On a crowded return path, relax spacing but keep the close-contact penalty.
+  const squeeze = plan.crowdedRing && returning;
   const nearby = obs.teammates.filter(t => distance(s, t) < 115);
   let best = -Infinity;
   let result = zero;
@@ -420,7 +431,7 @@ function chooseMove(obs: TankObservation, wish: Vec2, last: Vec2, plan: Plan,
   for (let dir of candidates) {
     let v = { x: dir.x * speed, y: dir.y * speed };
     let p = from(s, v, 0.28);
-    let score = (dir.x * wish.x + dir.y * wish.y) * 24 +
+    let score = (dir.x * wish.x + dir.y * wish.y) * (squeeze ? 48 : 24) +
       (dir.x * last.x + dir.y * last.y) * 3;
     if (!isCircleWalkable(map, s.x + v.x * 0.08, s.y + v.y * 0.08, s.radius)) continue;
     if (!isCircleWalkable(map, p.x, p.y, s.radius)) {
@@ -437,7 +448,7 @@ function chooseMove(obs: TankObservation, wish: Vec2, last: Vec2, plan: Plan,
       const futureAlly = plan.reservations.get(ally.id) ??
         { x: ally.x + ally.vx * 0.22, y: ally.y + ally.vy * 0.22 };
       const gap = distance(p, futureAlly) - s.radius - ally.radius;
-      if (gap < 27) score -= (27 - gap) * (gap < 2 ? 1.5 : 0.45);
+      if (gap < 27) score -= (27 - gap) * (gap < 2 ? 1.5 : squeeze ? 0.12 : 0.45);
     }
     if (score > best) { best = score; result = dir; }
   }
@@ -465,6 +476,7 @@ export const astra63BotAlgorithm: TankAlgorithm = {
       update(obs, memory) {
         const { self: s, tick, map } = obs;
         const plan = teamPlan(obs, memory);
+        const { crowdedRing } = plan;
         const aim = selectAim(obs, plan, lastTarget);
         const target = aim?.enemy;
         lastTarget = target?.id;
@@ -473,10 +485,15 @@ export const astra63BotAlgorithm: TankAlgorithm = {
         const c = center(z);
         const item = obs.powerUps.find(p => p.id === plan.items.get(s.id));
         const radial = distance(c, s);
-        const safeGoal = from(c, toward(c, s), Math.min(z.minRadius * 0.48, radial));
+        // Rejoin the moving safe area in stages instead of converging on one central tile.
+        const inner = z.minRadius * 0.48;
+        const shelter = crowdedRing ? Math.max(inner, radiusAfter(z, 5) - 155) : inner;
+        const safeGoal = from(c, toward(c, s), Math.min(shelter, radial));
         if (z.enabled && radial > radiusAfter(z, 14) - 32) {
           escape = navigate(obs, safeGoal, escape, false);
-          if (radial > radiusAfter(z, escape.seconds + 1) - 32) returnUntil = tick + 36;
+          if (radial > radiusAfter(z, escape.seconds + 1) - (crowdedRing ? 24 : 32)) {
+            returnUntil = tick + (crowdedRing ? 42 : 36);
+          }
         }
         const returning = tick < returnUntil;
         const press = plan.groups === 1 || plan.trailing;
@@ -485,6 +502,11 @@ export const astra63BotAlgorithm: TankAlgorithm = {
         const collecting = item && (press || distance(item, s) < 135) && (!contested || distance(item, s) < 110);
         // Spread around one shared destination without sending everyone to the same tile.
         let goal = press ? plan.anchor : from(plan.anchor, offset, Math.min(65, z.currentRadius * 0.36));
+        if (crowdedRing && !press && z.enabled) {
+          // Constrain the actual slot, including its outward offset, to the future ring.
+          const limit = Math.max(0, radiusAfter(z, 3) - 42);
+          if (distance(goal, c) > limit) goal = from(c, toward(c, goal), limit);
+        }
         let label = press ? '会合' : '游走';
         if (returning) {
           goal = safeGoal;
@@ -497,7 +519,8 @@ export const astra63BotAlgorithm: TankAlgorithm = {
           label = '接近';
         }
         if (tick % 30 === 1) {
-          if (sample && distance(s, sample) < 7 && length(lastMove.x, lastMove.y) > 0.5 &&
+          if (sample && distance(s, sample) < 7 &&
+              ((crowdedRing && returning) || length(lastMove.x, lastMove.y) > 0.5) &&
               distance(s, goal) > 60) {
             stuckUntil = tick + 16;
             side *= -1;
@@ -507,7 +530,7 @@ export const astra63BotAlgorithm: TankAlgorithm = {
         }
         const stuck = tick < stuckUntil;
         const engage = aim && target && visible && !returning && !collecting &&
-          (press || aim.range < (plan.strong ? 290 : 196));
+          (press || aim.range < (crowdedRing ? 125 : plan.strong ? 290 : 196));
         let wish: Vec2;
         let breach: Vec2 | undefined;
         if (engage) {
